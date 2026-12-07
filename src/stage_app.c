@@ -450,6 +450,123 @@ static void sync_platform(void)
     g_preset_name[RESONA_PRESET_NAME] = '\0';
 }
 
+/* ---- Global EQ Remote Bridge (RESONA//DECK SysEx over USB/BLE/UART MIDI) ----
+ * Protocol v1 (7-bit MIDI safe, non-commercial mfr ID 0x7D, tag 'R','E'):
+ *   GEQ_GET   (7B):  F0 7D 52 45 01 01 F7
+ *   GEQ_STATE (14B): F0 7D 52 45 01 02 <en> <b0+64>..<b4+64> <lvl+64> F7
+ *   GEQ_SET   (15B): F0 7D 52 45 01 03 <en> <b0+64>..<b4+64> <lvl+64> <persist> F7
+ */
+#define GEQ_SYSEX_MFR   0x7DU
+#define GEQ_SYSEX_TAG0  0x52U /* 'R' */
+#define GEQ_SYSEX_TAG1  0x45U /* 'E' */
+#define GEQ_SYSEX_VER   0x01U
+#define GEQ_OP_GET      0x01U
+#define GEQ_OP_STATE    0x02U
+#define GEQ_OP_SET      0x03U
+
+static void geq_log_state(uint32_t enabled, const int8_t bands[5], int8_t level)
+{
+    char line[64];
+    snprintf(line, sizeof(line), "GEQ en=%u b=%d,%d,%d,%d,%d lvl=%d",
+             (unsigned)(enabled ? 1U : 0U),
+             (int)bands[0], (int)bands[1], (int)bands[2],
+             (int)bands[3], (int)bands[4], (int)level);
+    P->log(line);
+}
+
+static void geq_build_state_sysex(uint8_t out[14], uint32_t enabled,
+                                  const int8_t bands[5], int8_t level)
+{
+    out[0]  = 0xF0U;
+    out[1]  = GEQ_SYSEX_MFR;
+    out[2]  = GEQ_SYSEX_TAG0;
+    out[3]  = GEQ_SYSEX_TAG1;
+    out[4]  = GEQ_SYSEX_VER;
+    out[5]  = GEQ_OP_STATE;
+    out[6]  = (uint8_t)(enabled ? 1U : 0U);
+    out[7]  = (uint8_t)(((int)bands[0] + 64) & 0x7F);
+    out[8]  = (uint8_t)(((int)bands[1] + 64) & 0x7F);
+    out[9]  = (uint8_t)(((int)bands[2] + 64) & 0x7F);
+    out[10] = (uint8_t)(((int)bands[3] + 64) & 0x7F);
+    out[11] = (uint8_t)(((int)bands[4] + 64) & 0x7F);
+    out[12] = (uint8_t)(((int)level + 64) & 0x7F);
+    out[13] = 0xF7U;
+}
+
+static void geq_send_state_port(uint32_t port, uint32_t enabled,
+                                const int8_t bands[5], int8_t level)
+{
+    uint8_t msg[14];
+    geq_build_state_sysex(msg, enabled, bands, level);
+    (void)P->midi_send(port, msg, (uint32_t)sizeof(msg));
+}
+
+static void geq_broadcast_state(uint32_t enabled, const int8_t bands[5], int8_t level)
+{
+    uint8_t msg[14];
+    geq_build_state_sysex(msg, enabled, bands, level);
+    (void)P->midi_send(RESONA_MIDI_USB, msg, (uint32_t)sizeof(msg));
+    (void)P->midi_send(RESONA_MIDI_BLE, msg, (uint32_t)sizeof(msg));
+}
+
+static void apply_global_eq(uint32_t persist)
+{
+    if (P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, persist) == RESONA_OK) {
+        geq_log_state(g_eq_on, g_eq_bands, g_eq_level);
+        geq_broadcast_state(g_eq_on, g_eq_bands, g_eq_level);
+    }
+}
+
+static void handle_midi_geq(uint32_t port, const uint8_t *data, uint32_t len)
+{
+    if (!data || len < 7U) return;
+    if (data[0] != 0xF0U || data[len - 1U] != 0xF7U) return;
+    if (data[1] != GEQ_SYSEX_MFR || data[2] != GEQ_SYSEX_TAG0 ||
+        data[3] != GEQ_SYSEX_TAG1 || data[4] != GEQ_SYSEX_VER) {
+        return;
+    }
+
+    if (data[5] == GEQ_OP_GET && len == 7U) {
+        uint32_t enabled = 0;
+        int8_t bands[5] = {0, 0, 0, 0, 0};
+        int8_t level = 0;
+        if (P->global_eq_get(&enabled, bands, &level) == RESONA_OK) {
+            geq_send_state_port(port, enabled, bands, level);
+        }
+        return;
+    }
+
+    if (data[5] == GEQ_OP_SET && len == 15U) {
+        uint32_t enabled;
+        int8_t bands[5];
+        int8_t level;
+        uint32_t persist;
+        uint32_t i;
+
+        for (i = 6U; i <= 13U; ++i) {
+            if (data[i] & 0x80U) return;
+        }
+        enabled = data[6];
+        for (i = 0U; i < 5U; ++i) {
+            bands[i] = (int8_t)((int)data[7U + i] - 64);
+        }
+        level = (int8_t)((int)data[12] - 64);
+        persist = data[13];
+
+        if (!resona_global_eq_valid(enabled, bands, level, persist)) return;
+
+        if (P->global_eq_set(enabled, bands, level, persist) == RESONA_OK) {
+            (void)P->global_eq_get(&enabled, bands, &level);
+            g_eq_on = enabled;
+            memcpy(g_eq_bands, bands, sizeof(g_eq_bands));
+            g_eq_level = level;
+            g_dirty = true;
+            geq_log_state(enabled, bands, level);
+            geq_send_state_port(port, enabled, bands, level);
+        }
+    }
+}
+
 static int find_model_pos(uint8_t e)
 {
     int bank = fx_model_bank(e);
@@ -890,7 +1007,7 @@ static void cancel_preview_timer(void)
 static void go_home(void)
 {
     if (g_view == VIEW_GLOBAL_EQ) {
-        (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 1);
+        apply_global_eq(1);
     }
     cancel_preview_timer();
     if (g_browse && g_preview_valid && g_preview_slot != g_preset_slot && g_preset_slot >= 0) {
@@ -1037,7 +1154,7 @@ static void tweak_enc2_mapped(int delta)
             val = g_eq_level;
             lim = 24;
         }
-        (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 1);
+        apply_global_eq(1);
         {
             unsigned mag = (unsigned)(val < 0 ? -val : val);
             snprintf(vbuf, sizeof(vbuf), "%s%u.%u DB", val < 0 ? "-" : "+", mag / 2U, (mag & 1U) ? 5U : 0U);
@@ -1198,14 +1315,14 @@ static void eq_adjust_focused(int delta)
     if (delta == 0) return;
     if (g_eq_sel == 0) {
         g_eq_on = delta > 0 ? 1U : 0U;
-        (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 1);
+        apply_global_eq(1);
     } else if (g_eq_sel <= UI_EQ_BANDS) {
         uint8_t b = (uint8_t)(g_eq_sel - 1);
         g_eq_bands[b] = (int8_t)clamp_i(g_eq_bands[b] + delta, -30, 30);
-        (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 0);
+        apply_global_eq(0);
     } else {
         g_eq_level = (int8_t)clamp_i(g_eq_level + delta, -24, 24);
-        (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 0);
+        apply_global_eq(0);
     }
     g_dirty = true;
 }
@@ -1381,7 +1498,7 @@ static void handle_input(const resona_event *ev)
                 flash_led(34, 197, 94);
             } else if (g_view == VIEW_GLOBAL_EQ) {
                 g_eq_on = !g_eq_on;
-                (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 1);
+                apply_global_eq(1);
                 g_dirty = true;
             }
             return;
@@ -1464,10 +1581,10 @@ static void handle_input(const resona_event *ev)
         } else if (g_view == VIEW_GLOBAL_EQ) {
             if (g_eq_sel == 0) {
                 g_eq_on = !g_eq_on;
-                (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 1);
+                apply_global_eq(1);
                 g_editing = false;
             } else if (g_editing) {
-                (void)P->global_eq_set(g_eq_on, g_eq_bands, g_eq_level, 1);
+                apply_global_eq(1);
                 g_editing = false;
             } else {
                 g_editing = true;
@@ -1901,7 +2018,26 @@ static void app_event(void *state, const resona_app_event *ev)
         g_dev.sample_rate = ev->u.audio.sample_rate;
         g_dirty = true;
         break;
+    case RESONA_APP_EV_MIDI:
+        if (ev->u.midi.port == RESONA_MIDI_USB ||
+            ev->u.midi.port == RESONA_MIDI_BLE ||
+            ev->u.midi.port == RESONA_MIDI_UART) {
+            handle_midi_geq(ev->u.midi.port, ev->u.midi.data, ev->u.midi.len);
+        }
+        break;
     case RESONA_APP_EV_CHANGED:
+        if (ev->u.changed.what == RESONA_CHANGED_GLOBAL) {
+            uint32_t enabled = 0;
+            int8_t bands[5] = {0, 0, 0, 0, 0};
+            int8_t level = 0;
+            if (P->global_eq_get(&enabled, bands, &level) == RESONA_OK) {
+                g_eq_on = enabled;
+                memcpy(g_eq_bands, bands, sizeof(g_eq_bands));
+                g_eq_level = level;
+                geq_log_state(enabled, bands, level);
+                geq_broadcast_state(enabled, bands, level);
+            }
+        }
         if (ev->u.changed.what == RESONA_CHANGED_MODELS) scan_models();
         if (ev->u.changed.what == RESONA_CHANGED_PROGRAM_JOB) poll_job_completion();
         if (ev->u.changed.what == RESONA_CHANGED_CHAIN) {

@@ -125,16 +125,14 @@ void gfx_vline(const ui_canvas_t *c, int x, int y, int h, uint16_t color)
     gfx_rect(c, x, y, 1, h, color);
 }
 
-/* Integer corner inset for radius r at row dy from edge (0..r-1). */
+/* Smooth circular corner inset for radius r (0..14) at row dy from edge (0..r-1). */
 static int corner_inset(int r, int dy)
 {
+    int y, rr, rem, s;
     if (r <= 0 || dy >= r) {
         return 0;
     }
-    if (r == 1) {
-        return dy == 0 ? 1 : 0;
-    }
-    if (r == 2) {
+    if (r == 1 || r == 2) {
         return dy == 0 ? 1 : 0;
     }
     if (r == 3) {
@@ -145,14 +143,14 @@ static int corner_inset(int r, int dy)
         static const int t[4] = {2, 1, 1, 0};
         return t[dy];
     }
-    if (r == 5) {
-        static const int t[5] = {3, 2, 1, 1, 0};
-        return t[dy];
-    }
-    {
-        static const int t[6] = {4, 2, 1, 1, 0, 0};
-        return dy < 6 ? t[dy] : 0;
-    }
+    /* Integer circle math: r - round(sqrt(r^2 - (r - dy - 0.5)^2)) */
+    y = 2 * (r - dy) - 1;
+    rr = 4 * r * r;
+    rem = rr - y * y;
+    if (rem <= 0) return r;
+    s = 0;
+    while ((s + 1) * (s + 1) <= rem) ++s;
+    return r - (s + 1) / 2;
 }
 
 void gfx_rrect_fill(const ui_canvas_t *c, int x, int y, int w, int h, int r, uint16_t color)
@@ -162,7 +160,7 @@ void gfx_rrect_fill(const ui_canvas_t *c, int x, int y, int w, int h, int r, uin
     if (!c || !c->fb || w <= 0 || h <= 0) {
         return;
     }
-    if (r > 6) r = 6;
+    if (r > 14) r = 14;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
     if (r <= 0) {
@@ -186,7 +184,7 @@ void gfx_rrect_outline(const ui_canvas_t *c, int x, int y, int w, int h, int r, 
     if (!c || !c->fb || w <= 0 || h <= 0 || thickness <= 0) {
         return;
     }
-    if (r > 6) r = 6;
+    if (r > 14) r = 14;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
     for (t = 0; t < thickness; ++t) {

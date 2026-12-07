@@ -150,31 +150,30 @@ static void render_home(const ui_canvas_t *c, const ui_state_t *s)
     } else if (s->preset_browse) {
         pre_bg = COL_EDIT_BG;
         pre_bd = COL_AMBER;
-        pre_fg = COL_AMBER;
+        pre_fg = COL_INK;
     } else if (pre_sel) {
         pre_bg = COL_FOCUS_BG;
         pre_bd = COL_FOCUS;
         pre_fg = COL_FOCUS;
     }
 
-    /* 1. Top-Left Enlarged Hero Preset Number (x=4, y=2, w=68, h=46) */
-    gfx_rrect_fill(c, 4, 2, 68, 46, 6, pre_bg);
-    gfx_rrect_outline(c, 4, 2, 68, 46, 6, (pre_sel || pre_act) ? 2 : 1, pre_bd);
-    gfx_hero_digits_center(c, 38, 11, num_str, pre_fg);
-
-    /* 2. Top-Center Enlarged 2-Line Preset Name (x=76..202, y=2..48, h=46) */
+    /* 1. Unified Rounded Preset Card: Number + 2-Line Name (x=4, y=2, w=198, h=46, r=12) */
+    gfx_rrect_fill(c, 4, 2, 198, 46, 12, pre_bg);
+    gfx_rrect_outline(c, 4, 2, 198, 46, 12, (pre_sel || pre_act) ? 2 : 1, pre_bd);
+    gfx_hero_digits_center(c, 36, 11, num_str, pre_fg);
+    gfx_vline(c, 66, 9, 32, (pre_sel || pre_act) ? pre_bd : COL_BORDER);
     {
         const char *pname = (s->preset_name && s->preset_name[0]) ? s->preset_name : "INIT";
-        uint16_t ncol = s->preset_save ? pre_bd : (s->preset_browse ? COL_AMBER : COL_INK);
+        uint16_t ncol = s->preset_save ? pre_bd : COL_INK;
         if (s->preset_save && s->preset_conflict) pname = "REPLACE?";
         else if (s->bypass) { pname = "BYPASS"; ncol = COL_RED; }
-        draw_preset_name_2line(c, 76, 2, 46, 126, pname, ncol);
+        draw_preset_name_2line(c, 74, 2, 46, 122, pname, ncol);
     }
 
     /* Fine vertical edge meters: OUTPUT on left, INPUT on right */
     ui_render_meters_strip(c, s);
 
-    /* 3. Top-Right 3 Enlarged Symbol Buttons (w=34, h=46): Speaker, Swap, Gear */
+    /* 2. Top-Right 3 Enlarged Rounded Symbol Buttons (w=34, h=46, r=10): Speaker, Swap, Gear */
     {
         bool vol_sel = (s->home_focus == HOME_FOCUS_VOL);
         bool vol_ed = vol_sel && s->editing;
@@ -185,27 +184,27 @@ static void render_home(const ui_canvas_t *c, const ui_state_t *s)
         uint16_t vbg = vol_ed ? COL_EDIT_BG : (vol_sel ? COL_FOCUS_BG : COL_SURFACE);
         uint16_t vbd = vol_ed ? COL_AMBER : (vol_sel ? COL_FOCUS : COL_BORDER);
         uint16_t vfg = vol_ed ? COL_AMBER : (vol_sel ? COL_FOCUS : COL_INK);
-        gfx_rrect_fill(c, 206, 2, 34, 46, 6, vbg);
-        gfx_rrect_outline(c, 206, 2, 34, 46, 6, vol_sel ? 2 : 1, vbd);
+        gfx_rrect_fill(c, 206, 2, 34, 46, 10, vbg);
+        gfx_rrect_outline(c, 206, 2, 34, 46, 10, vol_sel ? 2 : 1, vbd);
         gfx_icon_speaker(c, 212, 15, vfg);
 
         /* Swap Arrows (x=243, y=2, w=34, h=46) */
         uint16_t fbg = fx_sel ? COL_FOCUS_BG : COL_SURFACE;
         uint16_t fbd = fx_sel ? COL_FOCUS : COL_BORDER;
         uint16_t ffg = fx_sel ? COL_FOCUS : COL_SILVER;
-        gfx_rrect_fill(c, 243, 2, 34, 46, 6, fbg);
-        gfx_rrect_outline(c, 243, 2, 34, 46, 6, fx_sel ? 2 : 1, fbd);
+        gfx_rrect_fill(c, 243, 2, 34, 46, 10, fbg);
+        gfx_rrect_outline(c, 243, 2, 34, 46, 10, fx_sel ? 2 : 1, fbd);
         gfx_icon_swap(c, 249, 15, ffg);
 
-        /* Gear (x=280, y=2, w=34, h=46) — cyan dot if Global EQ is ON */
+        /* Gear (x=280, y=2, w=34, h=46, r=12 to match right physical corner) */
         uint16_t sbg = sys_sel ? COL_FOCUS_BG : COL_SURFACE;
         uint16_t sbd = sys_sel ? COL_FOCUS : (s->global_eq_enabled ? COL_CYAN : COL_BORDER);
         uint16_t sfg = sys_sel ? COL_FOCUS : COL_SILVER;
-        gfx_rrect_fill(c, 280, 2, 34, 46, 6, sbg);
-        gfx_rrect_outline(c, 280, 2, 34, 46, 6, sys_sel ? 2 : 1, sbd);
+        gfx_rrect_fill(c, 280, 2, 34, 46, 12, sbg);
+        gfx_rrect_outline(c, 280, 2, 34, 46, 12, sys_sel ? 2 : 1, sbd);
         gfx_icon_gear(c, 297, 25, sfg, sbg);
         if (s->global_eq_enabled) {
-            gfx_icon_circle_fill(c, 307, 9, 3, COL_CYAN);
+            gfx_icon_circle_fill(c, 305, 11, 3, COL_CYAN);
         }
     }
 

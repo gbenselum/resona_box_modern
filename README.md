@@ -1,26 +1,87 @@
-# Stage Box UI
+# Stage Box UI (`resona_box_modern`)
 
-A clean, high-contrast Box App built from scratch for the Resona Box's **1.7-inch (320×172)** screen. Designed for standing-height legibility on a pedalboard and fast two-knob editing without menu diving.
+A modern, high-contrast Box App built from scratch for the **Resona Box** 1.7-inch (`320×172` RGB565) display.  
+Built on **Resona Platform API v1** (`resona/platform.h`), freestanding C11, **zero heap allocations**, and **GPL-3.0** licensed.
 
-## How to use it
+Designed for standing-height legibility on a live pedalboard, instant two-knob control without menu diving, and two-way remote Global EQ sync with external controllers such as **RESONA//DECK**.
 
-1. Open this project in **Resona Creator Lab**, click **Build** to preview it in the Simulator, and **Install** to load it on your Resona Box.
-2. The **Home** screen shows a large hero preset number (`01`–`50`), preset name, active amp/cab summary, live IN/OUT peak-hold meters, quick chips (`VOL`, `FX SWAP`, `SETTINGS`), and all 5 color-coded chain blocks (`GATE`, `COMP`, `AMP`, `NAM`, `CAB`) at once.
-3. Turn **Knob 1** to move focus and click to open an effect, browse presets, swap between the Factory Chain and installed `.rpk` effects, or open Settings / Global EQ / System Info.
-4. Inside the **Effect Editor**, **Global EQ**, or **Settings**, turn **Knob 2** to adjust the highlighted parameter directly — no click-to-edit needed.
+---
 
-## Controls
+## Differences vs. the Original Factory Box App
 
-| Control | Home | Editor / Global EQ / Settings |
+| Area | Original Factory Box App | Stage Box UI (`resona_box_modern`) |
 | --- | --- | --- |
-| **Knob 1 Turn** | Move focus (or browse presets / adjust volume / reorder block) | Scroll parameters, bands, or settings (or adjust while editing) |
+| **Typography & Readability** | Uses small scale-1 (`5×7`) labels across dense cards and lists, which can be hard to read from standing height on the 1.7" screen. | **Zero scale-1 text anywhere** — minimum scale-2 (`14px` tall), with `21–28px` hero numerals and automatic 2-line word-wrapping (or scale-3 for short names) for preset titles. |
+| **Preset Header & Rounded Glass Corners** | Separate preset badge and title with sharp corners that can clip slightly on the physical display's rounded glass corners. | **Unified rounded preset card** (`r=12`) combining the hero preset number (`01`–`50`) and 2-line preset name inside a single pill with circular corners that match the physical bezel. |
+| **Preset Browse Readability** | Browse/edit tint can reduce contrast against colored text. | Keeps the amber browse border & subtle tint while rendering both the preset number and preset name in **crisp white** (`COL_INK`) for instant legibility. |
+| **Input / Output Level Meters** | Horizontal meter strip taking vertical space below the preset header. | **Slim 4px vertical edge meters** tucked at the far left (**OUTPUT**, `x=2`) and far right (**INPUT**, `x=314`) with smooth peak-hold decay, freeing vertical room for a larger header and preset name. |
+| **Signal Chain Presentation** | Compact multi-block chain strip where active model names and states are cramped. | **Single-block focus carousel** on Home with `< >` arrows, active model name, power status, and bottom chain-position dots. Each engine has a distinct, high-contrast color identity: **GATE** (Emerald), **COMP** (Electric Blue), **NAM** (Crimson), **AMP** (Warm Gold), **CAB** (Violet), **RPK** (Cyan). |
+| **Factory Chain Ordering** | Default factory chain places `AMP` before `NAM` (`GATE → COMP → AMP → NAM → CAB`). | Automatically enforces **`GATE → COMP → NAM → AMP → CAB`** so NAM drive/preamp captures sit cleanly in front of the amp block (matching real pedalboard signal flow). |
+| **Top-Right Action Bar** | Text-heavy menu chips. | Three enlarged, rounded (`r=10`) **symbol buttons** — **Speaker** (Master Volume), **Swap** (Factory Chain ↔ RPK Effect Picker), and **Gear** (Settings & Global EQ) — with immediate visual focus and edit highlights. |
+| **Encoder Responsiveness** | Global double-click detection (`RESONA_INPUT_DOUBLE`) introduces a ~250 ms click delay across views. | **Dynamic input policy**: `RESONA_INPUT_DOUBLE` is disabled on normal Home navigation so single clicks fire with **zero lag**, and enabled only where save-confirm double-clicks are needed. |
+| **Knob 2 (Customize Encoder) Workflow** | Requires entering menus or configuring custom mappings to toggle drive/bypass or tweak parameters. | **Direct, context-aware control**:<br>• **Home Turn**: live-tweak the mapped parameter or mapped Global EQ band (or Master Volume fallback) with a full-screen readout popup.<br>• **Home Click**: instant **Bypass** toggle.<br>• **Home Long Press**: instant **NAM ON/OFF** toggle (turns any pre-loaded NAM overdrive/fuzz into a one-press stompbox).<br>• **Editor / Global EQ / Settings Turn**: directly adjusts the highlighted parameter, model, EQ band, or setting without click-to-edit. |
+| **Global EQ Screen** | Basic list editing. | Visual **5-band graphic EQ** (`100 Hz`, `330 Hz`, `1 kHz`, `3.3 kHz`, `8 kHz`) + Master Level with live dB bars, Knob 2 direct adjustment, and persistent Knob 2 band mapping saved in the app store (`app_store_write`). |
+| **Two-Way Remote Global EQ Bridge** | Not present in the factory app. | Built-in **7-bit-safe MIDI SysEx bridge** over **USB MIDI**, **Bluetooth LE MIDI**, and **UART MIDI** (`RESONA_MIDI_USB` / `BLE` / `UART`) plus compact `P->log()` serial telemetry for live two-way sync with **RESONA//DECK** and the `resona-lab` serial monitor. |
+| **RPK Custom Screens** | Supported by platform. | Seamlessly delegates rendering and encoder events to an RPK effect's custom screen when open, while preserving Stage Box UI overlays and quick return to Home. |
+
+---
+
+## Controls Quick Reference
+
+| Control | Home Screen | Effect Editor / Global EQ / Settings |
+| --- | --- | --- |
+| **Knob 1 Turn** | Move focus across Preset Card, Top Icons, and Chain Blocks (or browse presets / adjust volume / reorder block) | Scroll parameters, EQ bands, or settings (or adjust while in single-knob edit) |
 | **Knob 1 Click** | Open focused item / confirm preset or save | Toggle ON/OFF or enter/exit single-knob edit |
-| **Knob 1 Double Click** | Save As (on Preset) or Quick Save current preset | Quick Save current preset |
-| **Knob 1 Long Press** | Reorder factory chain block (on block) / cancel browse | Return to Home |
-| **Knob 2 Turn** | Live tweak mapped parameter (full-screen readout) | **Directly adjust** highlighted parameter, model, EQ band, or setting |
-| **Knob 2 Click** | Custom action (`ENC2 PRESS`, default: Preset +) | Instant Effect / Global EQ **ON/OFF** toggle |
-| **Knob 2 Long Press** | Custom action (`ENC2 LONG`, default: Bypass) | **Map / unmap** highlighted parameter or EQ band to Knob 2 |
+| **Knob 1 Double Click** | Save As (when focused on Preset) or Quick Save | Quick Save current preset |
+| **Knob 1 Long Press** | Reorder factory chain block (on block) / cancel preset browse | Return to Home |
+| **Knob 2 Turn** | Live-tweak mapped parameter / mapped EQ band (falls back to Volume) | **Directly adjust** highlighted parameter, model, EQ band, or setting |
+| **Knob 2 Click** | Toggle **Global Bypass** | Instant **Effect / Global EQ ON/OFF** toggle |
+| **Knob 2 Long Press** | Instant **NAM ON/OFF** stomp toggle | **Map / unmap** highlighted parameter or EQ band to Knob 2 |
 
-## Changes
+---
 
-- 1.0.0: Complete from-scratch 1.7-inch stage interface with hero preset numerals, color-coded signal chain pills, direct Knob 2 editing, visual 5-band graphic EQ, brightness & block-size settings, RGB LED feedback, and live system telemetry.
+## Two-Way Global EQ MIDI SysEx Protocol (RESONA//DECK)
+
+Stage Box UI handles `RESONA_APP_EV_MIDI` on **USB MIDI**, **BLE MIDI**, and **UART MIDI** using a lightweight 7-bit-safe SysEx protocol (non-commercial manufacturer ID `0x7D`, tag `'R' 'E'` = `0x52 0x45`, version `0x01`):
+
+- **Signed half-dB encoding**: each `int8_t` value is offset by `+64` so bands (`-30..+30` half-dB = `-15.0..+15.0 dB`) map to `34..94` and level (`-24..+24` half-dB = `-12.0..+12.0 dB`) maps to `40..88`.
+
+| Message | Direction | Length | Bytes |
+| --- | --- | --- | --- |
+| **`GEQ_GET`** | Host → Box | 7 B | `F0 7D 52 45 01 01 F7` |
+| **`GEQ_STATE`** | Box → Host | 14 B | `F0 7D 52 45 01 02 <enabled> <b0+64> <b1+64> <b2+64> <b3+64> <b4+64> <level+64> F7` |
+| **`GEQ_SET`** | Host → Box | 15 B | `F0 7D 52 45 01 03 <enabled> <b0+64> <b1+64> <b2+64> <b3+64> <b4+64> <level+64> <persist> F7` |
+
+- `GEQ_SET` validates all fields with `resona_global_eq_valid()`, applies `P->global_eq_set()`, updates the on-screen UI mirror, logs a compact line via `P->log()` (e.g. `GEQ en=1 b=0,2,-4,3,1 lvl=0`), and replies with `GEQ_STATE` on the originating MIDI port.
+- Whenever Global EQ changes on the pedal (either via the hardware UI or `RESONA_APP_EV_CHANGED` / `RESONA_CHANGED_GLOBAL`), Stage Box UI logs the new state and broadcasts `GEQ_STATE` to both **USB MIDI** and **BLE MIDI** so external controllers stay live-synced.
+
+---
+
+## Project Structure
+
+- `resona.project.json` — Box App manifest (`Stage Box UI`, Platform API v1).
+- `src/stage_app.c` — Main application state machine, encoder handling, preset/chain management, and Global EQ MIDI SysEx bridge (`src/app.c` is kept in sync).
+- `src/ui_theme.h` — High-contrast dark RGB565 color palette and per-engine accents.
+- `src/ui_gfx.h` / `src/ui_gfx.c` — Fast integer-only 2D primitives, circular rounded rectangles (`r` up to 14), vertical peak meters, hero numerals, and crisp bitmap font rendering.
+- `src/ui_views.h` / `src/ui_views.c` — Home, Effect Editor, Effect Picker, Global EQ, Settings, System Info, and overlay renderers.
+
+---
+
+## Building & Installing
+
+### Using Resona Creator Lab
+1. Open this folder in **Resona Creator Lab**.
+2. Click **Build** to compile the device `.rpk` (`build/org-example-my-box-app.rpk`) or preview in the Simulator.
+3. Connect your Resona Box over USB and click **Install**.
+
+### Using the `resona-lab` CLI
+```bash
+resona-lab build .
+resona-lab app install build/org-example-my-box-app.rpk
+```
+
+---
+
+## License
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
