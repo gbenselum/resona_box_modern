@@ -1,0 +1,13 @@
+{
+  "name": "Stage Box UI",
+  "id": "org.example.my-box-app",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "High-contrast 1.7-inch stage pedal UI for Resona Box",
+  "kind": "app",
+  "sources": [
+    "src/stage_app.c",
+    "src/ui_gfx.c",
+    "src/ui_views.c"
+  ]
+}
