@@ -621,6 +621,60 @@ void ui_render_error_screen(const ui_canvas_t *c, const char *title, const char 
     gfx_text_trunc(c, 24, 84, 272, detail ? detail : "", COL_INK, 2, 1);
 }
 
+void ui_render_splash(const ui_canvas_t *c, const char *version,
+                      uint32_t elapsed_ms, uint32_t duration_ms)
+{
+    static const uint16_t k_bar_cols[7] = {
+        COL_ENG_GATE, COL_ENG_COMP, COL_CYAN, COL_AMBER,
+        COL_ENG_NAM,  COL_ENG_CAB,  COL_CYAN
+    };
+    char ver_buf[20];
+    int permille = 1000;
+    int i;
+
+    if (duration_ms > 0U) {
+        permille = (int)((elapsed_ms * 1000U) / duration_ms);
+        if (permille > 1000) permille = 1000;
+    }
+
+    gfx_clear(c, COL_BG);
+
+    /* Outer rounded stage bezel card matching physical glass corners */
+    gfx_rrect_fill(c, 6, 6, UI_W - 12, UI_H - 12, 14, COL_SURFACE);
+    gfx_rrect_outline(c, 6, 6, UI_W - 12, UI_H - 12, 14, 2, COL_CYAN);
+
+    /* Subtle 4-string bass motif (G, D, A, E strings getting progressively thicker) */
+    gfx_rect(c, 18, 22, UI_W - 36, 1, COL_BORDER);
+    gfx_rect(c, 18, 42, UI_W - 36, 1, COL_BORDER);
+    gfx_rect(c, 18, 62, UI_W - 36, 2, COL_BORDER);
+    gfx_rect(c, 18, 82, UI_W - 36, 2, COL_BORDER);
+
+    /* Hero Title: "BASS" (Scale 4 white) + "DELIGHT" (Scale 3 warm gold) */
+    gfx_text_center(c, UI_W / 2 + 2, 20, "BASS", COL_ENG_RPK_BG, 4, 3);
+    gfx_text_center(c, UI_W / 2,     18, "BASS", COL_INK,        4, 3);
+    gfx_text_center(c, UI_W / 2 + 1, 55, "DELIGHT", COL_ENG_AMP_BG, 3, 2);
+    gfx_text_center(c, UI_W / 2,     53, "DELIGHT", COL_AMBER,      3, 2);
+
+    /* Animated 7-bar sub-bass spectrum pulse */
+    for (i = 0; i < 7; ++i) {
+        uint32_t ph = ((elapsed_ms / 18U) + (uint32_t)i * 7U) % 40U;
+        int tri = (ph < 20U) ? (int)ph : (int)(40U - ph); /* 0..20 */
+        int bh = 5 + (tri * 19) / 20;                    /* 5..24 px */
+        int bx = 87 + i * 22;
+        int by = 110 - bh;
+        gfx_rrect_fill(c, bx, by, 14, bh, 3, k_bar_cols[i]);
+    }
+
+    /* Version pill badge */
+    snprintf(ver_buf, sizeof(ver_buf), "V%s", (version && version[0]) ? version : "1.0.0");
+    gfx_rrect_fill(c, 108, 117, 104, 24, 8, COL_ENG_RPK_BG);
+    gfx_rrect_outline(c, 108, 117, 104, 24, 8, 1, COL_CYAN);
+    gfx_text_center(c, UI_W / 2, 122, ver_buf, COL_INK, 2, 1);
+
+    /* Smooth bottom boot sweep bar */
+    gfx_bar(c, 28, 149, UI_W - 56, 5, permille, COL_CYAN, COL_TRACK);
+}
+
 /* ---- Master Render Entry Point ---- */
 
 void ui_render_all(const ui_canvas_t *c, const ui_state_t *s)

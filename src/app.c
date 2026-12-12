@@ -25,6 +25,7 @@
 #define LOADING_DELAY_MS   700U
 #define PEAK_HOLD_MS       650U
 #define LED_FLASH_MS       320U
+#define SPLASH_MS          1600U
 
 /* Persistent app-owned settings (Global EQ Encoder 2 mapping) */
 #define STORE_MAGIC        0x32555352U /* 'RSU2' */
@@ -170,6 +171,9 @@ static uint8_t g_led_flash_r = 0, g_led_flash_g = 255, g_led_flash_b = 128;
 static uint32_t g_led_last_hash = 0xFFFFFFFFU;
 
 static bool g_dirty = true;
+static bool g_splash_active = false;
+static uint32_t g_splash_start_ms = 0;
+static int g_last_ble_pc_sent = -1;
 
 /* ---- Helpers ---- */
 static uint32_t now_ms(void) { return P->millis(); }
@@ -565,6 +569,44 @@ static void handle_midi_geq(uint32_t port, const uint8_t *data, uint32_t len)
             geq_send_state_port(port, enabled, bands, level);
         }
     }
+}
+
+/* ---- Two-Way BLE-MIDI Preset & Bypass Sync (PC 0..49, CC 120 query, CC 102 enable) ---- */
+static uint8_t ble_midi_tx_channel(void)
+{
+    int32_t v = 0;
+    if (P->setting_get(RESONA_SETTING_MIDI_CHANNEL, &v) == RESONA_OK && v >= 1 && v <= 16) {
+        return (uint8_t)(v - 1);
+    }
+    return 0U; /* OMNI -> transmit on MIDI channel 1 (0-based 0) */
+}
+
+static bool ble_midi_rx_channel_match(uint8_t ch)
+{
+    int32_t v = 0;
+    if (P->setting_get(RESONA_SETTING_MIDI_CHANNEL, &v) == RESONA_OK && v >= 1 && v <= 16) {
+        return ch == (uint8_t)(v - 1);
+    }
+    return true; /* OMNI */
+}
+
+static void ble_send_preset_slot(int slot, bool force)
+{
+    if (slot < 0 || slot >= PRESET_COUNT) return;
+    if (!force && slot == g_last_ble_pc_sent) return;
+    g_last_ble_pc_sent = slot;
+    {
+        /* Send both Bass Delights BLE SysEx (reliable over BLE-MIDI) and standard PC */
+        uint8_t syx[8] = { 0xF0U, 0x7DU, 0x52U, 0x45U, 0x02U, 0x02U, (uint8_t)slot, 0xF7U };
+        uint8_t msg[2] = { (uint8_t)(0xC0U | ble_midi_tx_channel()), (uint8_t)slot };
+        (void)P->midi_send(RESONA_MIDI_BLE, syx, (uint32_t)sizeof(syx));
+        (void)P->midi_send(RESONA_MIDI_BLE, msg, (uint32_t)sizeof(msg));
+    }
+}
+
+static void ble_send_active_preset(bool force)
+{
+    ble_send_preset_slot(g_preset_slot, force);
 }
 
 static int find_model_pos(uint8_t e)
@@ -975,6 +1017,7 @@ static void poll_job_completion(void)
                 if (j.action == RESONA_PROGRAM_SAVE) {
                     show_saved_banner((int)j.preset);
                 }
+                ble_send_active_preset(false);
             }
             if (!was_auto) g_order_failed = false;
         }
@@ -1992,9 +2035,76 @@ static int app_init(void *state, const resona_platform *platform)
     sync_input_policy();
     enforce_chain_order();
     update_led();
-    P->log("resona stage ui: ready");
-    render_frame_full();
+    g_splash_active = true;
+    g_splash_start_ms = now_ms();
+    P->log("bass delight: ready");
+    ui_render_splash(&g_cv, RESONA_APP_VERSION, 0U, SPLASH_MS);
+    P->screen_present(0, 0, 0, 0);
     return 0;
+}
+
+static void handle_midi_preset_sysex(const uint8_t *data, uint32_t len)
+{
+    uint8_t cmd;
+    if (!data || len < 7U) return;
+    if (data[0] != 0xF0U || data[len - 1U] != 0xF7U) return;
+    if (data[1] != 0x7DU || data[2] != 0x52U || data[3] != 0x45U || data[4] != 0x02U) {
+        return;
+    }
+    cmd = data[5];
+    if (cmd == 0x01U) {
+        /* Query current active preset */
+        ble_send_active_preset(true);
+    } else if (cmd == 0x03U && len >= 8U) {
+        /* Switch preset to slot 0..49 */
+        uint8_t prog = data[6] & 0x7FU;
+        if (prog < PRESET_COUNT) {
+            cancel_preview_timer();
+            g_browse = false;
+            g_save_mode = false;
+            g_save_conflict = false;
+            g_preset_target = (int)prog;
+            (void)submit_program(RESONA_PROGRAM_LOAD, (uint32_t)prog);
+            ble_send_preset_slot((int)prog, true);
+            g_dirty = true;
+        }
+    }
+}
+
+static void handle_midi_channel_msg(const uint8_t *data, uint32_t len)
+{
+    uint8_t status, kind, ch;
+    if (!data || len < 2U) return;
+    status = data[0];
+    kind = status & 0xF0U;
+    ch = status & 0x0FU;
+    if (!ble_midi_rx_channel_match(ch)) return;
+
+    if (kind == 0xC0U && len >= 2U) {
+        uint8_t prog = data[1] & 0x7FU;
+        if (prog < PRESET_COUNT) {
+            cancel_preview_timer();
+            g_browse = false;
+            g_save_mode = false;
+            g_save_conflict = false;
+            g_preset_target = (int)prog;
+            (void)submit_program(RESONA_PROGRAM_LOAD, (uint32_t)prog);
+            ble_send_preset_slot((int)prog, true);
+            g_dirty = true;
+        }
+    } else if (kind == 0xB0U && len >= 3U) {
+        uint8_t cc = data[1] & 0x7FU;
+        uint8_t val = data[2] & 0x7FU;
+        if (cc == 120U) {
+            /* Query current active preset over BLE-MIDI */
+            ble_send_active_preset(true);
+        } else if (cc == 102U) {
+            /* Global audio enable / bypass */
+            (void)P->program_enable(val >= 64U);
+            g_bypass = (val < 64U) ? 1 : 0;
+            g_dirty = true;
+        }
+    }
 }
 
 static void app_event(void *state, const resona_app_event *ev)
@@ -2002,6 +2112,11 @@ static void app_event(void *state, const resona_app_event *ev)
     (void)state;
     switch (ev->kind) {
     case RESONA_APP_EV_INPUT:
+        if (g_splash_active) {
+            g_splash_active = false;
+            g_dirty = true;
+            return;
+        }
         handle_input(&ev->u.input);
         sync_input_policy();
         break;
@@ -2019,10 +2134,16 @@ static void app_event(void *state, const resona_app_event *ev)
         g_dirty = true;
         break;
     case RESONA_APP_EV_MIDI:
-        if (ev->u.midi.port == RESONA_MIDI_USB ||
-            ev->u.midi.port == RESONA_MIDI_BLE ||
-            ev->u.midi.port == RESONA_MIDI_UART) {
-            handle_midi_geq(ev->u.midi.port, ev->u.midi.data, ev->u.midi.len);
+        if (ev->u.midi.data && ev->u.midi.len > 0U && ev->u.midi.data[0] == 0xF0U) {
+            if (ev->u.midi.len >= 5U && ev->u.midi.data[4] == 0x02U) {
+                handle_midi_preset_sysex(ev->u.midi.data, ev->u.midi.len);
+            } else if (ev->u.midi.port == RESONA_MIDI_USB ||
+                       ev->u.midi.port == RESONA_MIDI_BLE ||
+                       ev->u.midi.port == RESONA_MIDI_UART) {
+                handle_midi_geq(ev->u.midi.port, ev->u.midi.data, ev->u.midi.len);
+            }
+        } else {
+            handle_midi_channel_msg(ev->u.midi.data, ev->u.midi.len);
         }
         break;
     case RESONA_APP_EV_CHANGED:
@@ -2060,6 +2181,7 @@ static void app_event(void *state, const resona_app_event *ev)
                 g_save_mode = false;
                 g_save_conflict = false;
                 enforce_chain_order();
+                ble_send_active_preset(false);
             }
         }
         g_dirty = true;
@@ -2077,6 +2199,19 @@ static void app_frame(void *state, uint32_t ms)
 
     poll_job_completion();
     update_led();
+
+    /* Bootup splash screen ("BASS DELIGHT" + version, auto-dismisses after SPLASH_MS) */
+    if (g_splash_active) {
+        uint32_t elapsed = t - g_splash_start_ms;
+        if (elapsed >= SPLASH_MS) {
+            g_splash_active = false;
+            g_dirty = true;
+        } else {
+            ui_render_splash(&g_cv, RESONA_APP_VERSION, elapsed, SPLASH_MS);
+            P->screen_present(0, 0, 0, 0);
+            return;
+        }
+    }
 
     /* Long-running job loading overlay */
     if (!g_browse && job_running()) {

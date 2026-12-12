@@ -2146,10 +2146,104 @@ static int app_init(void *state, const resona_platform *platform)
     return 0;
 }
 
+static int g_last_ble_pc_sent = -1;
+
+static uint8_t ble_midi_tx_channel(void)
+{
+    int32_t v = 0;
+    if (P->setting_get(RESONA_SETTING_MIDI_CHANNEL, &v) == RESONA_OK && v >= 1 && v <= 16) {
+        return (uint8_t)(v - 1);
+    }
+    return 0U; /* OMNI -> transmit on MIDI channel 1 (0-based 0) */
+}
+
+static bool ble_midi_rx_channel_match(uint8_t ch)
+{
+    int32_t v = 0;
+    if (P->setting_get(RESONA_SETTING_MIDI_CHANNEL, &v) == RESONA_OK && v >= 1 && v <= 16) {
+        return ch == (uint8_t)(v - 1);
+    }
+    return true; /* OMNI */
+}
+
+static void ble_send_active_preset(bool force)
+{
+    if (g_preset_slot < 0 || g_preset_slot >= 50) return;
+    if (!force && g_preset_slot == g_last_ble_pc_sent) return;
+    g_last_ble_pc_sent = g_preset_slot;
+    /* Send both SysEx (reliable over BLE-MIDI) and standard PC */
+    uint8_t syx[8] = { 0xF0U, 0x7DU, 0x52U, 0x45U, 0x02U, 0x02U, (uint8_t)g_preset_slot, 0xF7U };
+    (void)P->midi_send(RESONA_MIDI_BLE, syx, sizeof(syx));
+    uint8_t msg[2] = { (uint8_t)(0xC0U | ble_midi_tx_channel()), (uint8_t)g_preset_slot };
+    (void)P->midi_send(RESONA_MIDI_BLE, msg, sizeof(msg));
+}
+
+static void handle_midi_event(uint32_t port, const uint8_t *data, uint32_t len)
+{
+    if (!data || len < 2U) return;
+    (void)port;
+
+    /* Bass Delights BLE SysEx protocol: F0 7D 52 45 02 <cmd> [arg] F7 */
+    if (data[0] == 0xF0U && len >= 7U &&
+        data[1] == 0x7DU && data[2] == 0x52U && data[3] == 0x45U && data[4] == 0x02U) {
+        uint8_t cmd = data[5];
+        if (cmd == 0x01U) {
+            /* Query current active preset */
+            ble_send_active_preset(true);
+            return;
+        }
+        if (cmd == 0x03U && len >= 8U) {
+            /* Switch preset to slot 0..49 */
+            uint8_t prog = data[6] & 0x7FU;
+            if (prog < 50U) {
+                g_preset_target = (int)prog;
+                g_preset_apply_pending = -1;
+                P->timer_stop(TIMER_PRESET);
+                apply_preset_preview((int)prog);
+                ble_send_active_preset(true);
+                g_dirty = true;
+            }
+            return;
+        }
+        return;
+    }
+
+    uint8_t status = data[0];
+    uint8_t kind = status & 0xF0U;
+    uint8_t ch = status & 0x0FU;
+    if (!ble_midi_rx_channel_match(ch)) return;
+
+    if (kind == 0xC0U && len >= 2U) {
+        uint8_t prog = data[1] & 0x7FU;
+        if (prog < 50U) {
+            g_preset_target = (int)prog;
+            g_preset_apply_pending = -1;
+            P->timer_stop(TIMER_PRESET);
+            apply_preset_preview((int)prog);
+            ble_send_active_preset(true);
+            g_dirty = true;
+        }
+    } else if (kind == 0xB0U && len >= 3U) {
+        uint8_t cc = data[1] & 0x7FU;
+        uint8_t val = data[2] & 0x7FU;
+        if (cc == 120U) {
+            /* Query current active preset over BLE-MIDI */
+            ble_send_active_preset(true);
+        } else if (cc == 102U) {
+            /* Global audio enable / bypass */
+            (void)P->program_enable(val >= 64U);
+            g_dirty = true;
+        }
+    }
+}
+
 static void app_event(void *state, const resona_app_event *ev)
 {
     (void)state;
     switch (ev->kind) {
+    case RESONA_APP_EV_MIDI:
+        handle_midi_event(ev->u.midi.port, ev->u.midi.data, ev->u.midi.len);
+        break;
     case RESONA_APP_EV_INPUT:
         handle_input(&ev->u.input);
         sync_input_policy();
@@ -2200,6 +2294,7 @@ static void app_event(void *state, const resona_app_event *ev)
             g_preset_save = false;
             g_preset_conflict = false;
             g_preset_apply_pending = -1;
+            ble_send_active_preset(false);
         }
         g_dirty = true;
         break;

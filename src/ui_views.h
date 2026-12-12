@@ -157,5 +157,6 @@ void ui_render_meters_strip(const ui_canvas_t *c, const ui_state_t *s);
 void ui_render_saved_overlay(const ui_canvas_t *c, int slot);
 void ui_render_loading(const ui_canvas_t *c, const char *title, const char *sub, uint32_t anim_ms);
 void ui_render_error_screen(const ui_canvas_t *c, const char *title, const char *detail);
+void ui_render_splash(const ui_canvas_t *c, const char *version, uint32_t elapsed_ms, uint32_t duration_ms);
 
 #endif /* STAGE_UI_VIEWS_H */
